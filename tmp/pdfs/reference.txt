@@ -1,0 +1,652 @@
+--- PAGE 1 ---
+DriveEasy – Project Report (backend only)
+DriveEasy – Project Report (backend only)
+Nov 26, 2026 · @Veggie
+Cover page
+SESAME University — Licence en Informatique et Multimédia (LIM3 B/C)
+Module: Web and multimedia application development (J2EE, .Net)
+Project: DriveEasy — a vehicle rental platform built on Spring Boot microservices
+Student: Mohamed Aziz MRABET — Group: LIM3 C
+Teacher: Karim Ben Romdhane
+Academic year: 2026–2027
+Table of contents
+1. Introduction and context
+2. Analysis and design
+3. Global architecture
+4. Backend implementation
+5. Testing
+6. Conclusion and perspectives
+7. Appendices
+List of figures
+Figure Title Section
+1 Use case diagram 2
+2 Class diagram — vehicule-service 2
+3 Class diagram — client-service 2
+4 Class diagram — location-service 2
+5 Global architecture 3
+6 Booking request flow across services 3
+7 Eureka dashboard with all instances (screenshot) 4.1
+Page 1 of 26
+
+--- PAGE 2 ---
+DriveEasy – Project Report (backend only)
+Figure Title Section
+8 Configuration served by the Config Server 4.2
+(screenshot)
+9 Layered structure of a microservice 4.3
+10 Postman — vehicle creation and error cases 4.3
+(screenshots)
+11 Zipkin trace gateway → location-service → client 4.6
+and vehicle services (screenshot)
+12 Postman collection run summary (screenshot) 5
+List of tables
+Table Title Section
+1 Functional requirements 2.2
+2 Non-functional requirements 2.2
+3 Technical choices 2.5
+4 Components, ports and roles 3.1
+5 HTTP status codes used 4.3
+6 REST API of each microservice 4.3
+7 Gateway routes 4.5
+Before exporting to PDF: replace the bracketed placeholders, then insert each screenshot
+where its figure caption says.
+1. Introduction and context
+DriveEasy is a working prototype that replaces a car-rental company's monolithic
+application with six Spring Boot microservices behind one API gateway.
+1.1 Subject
+DriveEasy rents cars for short and medium periods. Its agencies must manage three
+things: the vehicle fleet, the customers, and the full life of a rental (booking, departure,
+return, simple invoicing).
+Page 2 of 26
+
+--- PAGE 3 ---
+DriveEasy – Project Report (backend only)
+1.2 Problem statement
+The company's current application is a monolith: one large program where every feature is
+built, tested and deployed together. A change to pricing forces a redeploy of the whole
+system, and the busiest feature cannot be scaled on its own. The question is how to split
+this system into small, independent services that still behave as one coherent application.
+1.3 Objectives
+Business objectives:
+Manage the fleet: vehicle characteristics, availability status, mileage.
+Manage customers and the validity of their driving licence.
+Handle the full rental life cycle: booking, departure, return, cancellation.
+Price each rental automatically: daily rate, loyalty discounts, late-return penalties.
+Provide indicators: fleet occupancy rate, revenue, most-rented vehicles.
+Technical objectives:
+Build a microservice architecture with the Spring Cloud ecosystem.
+Use service discovery (Eureka), centralised configuration (Config Server) and a single
+entry point (API Gateway).
+Implement synchronous calls between services, with consistent error handling when
+one of them fails.
+Trace requests across services with Zipkin.
+Apply good practice: Git, automated tests, documentation, clean code.
+1.4 Functional scope
+In scope: fleet, customer and rental management; automatic pricing; statistics; a REST API
+reachable through the gateway and tested with Postman.
+Out of scope, by choice or by the brief:
+No database. The brief forbids one, so each service keeps its data in memory and
+reloads demo data at startup. Data is lost when a service restarts.
+No authentication. All callers are trusted agency staff.
+No online payment. "Simple invoicing" means computing the amount due.
+2. Analysis and design
+One human actor, the agency agent, drives every use case; the three business services
+split the domain into vehicles, customers and rentals.
+Page 3 of 26
+
+--- PAGE 4 ---
+DriveEasy – Project Report (backend only)
+2.1 Actors
+Agency agent — the only human user. Manages the fleet and customers, books
+rentals, records departures and returns, reads the statistics (through a REST client
+such as Postman).
+location-service (system actor) — calls client-service and vehicule-service on the
+agent's behalf: checks eligibility, reads prices, blocks dates, changes a vehicle's status
+and upgrades a customer's loyalty category.
+2.2 Requirements
+Table 1 — Functional requirements
+# The system must… Service
+F1 List vehicles with filters (category, fuel, status, vehicule-service
+maximum price)
+F2 Create, edit and delete a vehicle; refuse deletion of vehicule-service
+a rented vehicle
+F3 List the vehicles available for a period vehicule-service
+F4 Search, create, edit and delete customers; refuse client-service
+deletion when a rental is active
+F5 Tell whether a customer may rent (age ≥ 21, licence client-service
+valid)
+F6 Simulate the price of a rental without saving it location-service
+F7 Book a rental after checking eligibility and location-service
+availability
+F8 Record departure, return (with mileage and location-service
+penalties) and cancellation
+F9 Upgrade customers to FIDELE after 5 completed location-service
+rentals, VIP after 15
+F10 Report revenue, occupancy rate and top vehicles location-service
+Table 2 — Non-functional requirements
+Requirement How DriveEasy meets it
+Independent deployment and scaling One Spring Boot application per business domain
+Page 4 of 26
+
+--- PAGE 5 ---
+DriveEasy – Project Report (backend only)
+Requirement How DriveEasy meets it
+Location transparency Services find each other by name through Eureka,
+never by address
+Centralised configuration Ports, Eureka, Zipkin and business rules live in one
+config repository
+Single entry point Every client request goes through the API Gateway
+on port 8080
+Observability Every request carries a trace id, sent to Zipkin
+(sampling 1.0)
+Consistency on failure Compensation when a call between services fails
+Clear errors Correct HTTP codes (200, 201, 204, 400, 404, 409,
+500) and one JSON error format
+No database All data kept in memory, as the brief requires
+2.3 Use cases
+Figure 1 shows what the agent can do. Booking a rental includes an eligibility check and an
+availability check, which location-service performs by calling the two other services.
+Page 5 of 26
+
+--- PAGE 6 ---
+DriveEasy – Project Report (backend only)
+Figure 1 — Use case diagram
+2.4 Class diagrams
+Each service owns its own model; no class is shared between services. A rental refers to
+its customer and vehicle by id only ( clientId , vehiculeId ), because they live in other
+services. Figures 2 to 4 show the entities of each service with their enums.
+Page 6 of 26
+
+--- PAGE 7 ---
+DriveEasy – Project Report (backend only)
+Figure 2 — Class diagram, vehicule-service
+Figure 3 — Class diagram, client-service
+Page 7 of 26
+
+--- PAGE 8 ---
+DriveEasy – Project Report (backend only)
+Figure 4 — Class diagram, location-service
+Dashed boxes are entities of other services, reached only through their REST API.
+2.5 Technical choices
+Table 3 — Technical choices
+Choice Why
+Java 21, Spring Boot 3.5 Imposed by the brief; Spring Boot builds a
+REST server with very little code
+Spring Cloud 2025.0 The Spring Cloud release that matches
+Spring Boot 3.5
+Eureka Service registry: services register by name,
+and callers find them without hard-coded
+addresses
+Spring Cloud Config (native and git profiles) One place for all configuration; the git
+profile serves it from a GitHub repository
+Spring Cloud Gateway Single entry point: routing, load balancing
+( lb:// ), CORS, a custom filter
+Declarative HTTP clients ( @HttpExchange + A Java interface describes the remote API;
+WebClient) Spring generates the HTTP code
+Micrometer Tracing + Zipkin Distributed tracing with a dashboard
+Page 8 of 26
+
+--- PAGE 9 ---
+DriveEasy – Project Report (backend only)
+Choice Why
+In-memory repositories The brief forbids databases; thread-safe for
+( ConcurrentHashMap ) simultaneous requests
+DTOs separate from entities The brief requires it; the API never exposes
+internal fields
+Postman Manual and automated testing of the REST
+API
+3. Global architecture
+Every request enters through the API Gateway on port 8080, which finds the target
+service in Eureka; the services themselves read their settings from the Config Server and
+send traces to Zipkin.
+3.1 Components
+Table 4 — Components, ports and roles
+Page 9 of 26
+
+--- PAGE 10 ---
+DriveEasy – Project Report (backend only)
+Component Technology Port Role
+service- Spring Cloud Netflix Eureka 8761 Directory of running services;
+registry Server each one registers its name and
+address
+config-server Spring Cloud Config Server 8888 Serves each service its
+configuration file from config-
+repo/ (or GitHub)
+vehicule- Spring Boot Web 8081 Fleet, categories, availability and
+service booked periods
+client-service Spring Boot Web 8082 Customers, licence validity,
+eligibility, loyalty category
+location- Spring Boot Web 8083 Rental life cycle, pricing, statistics;
+service orchestrates the two other
+services
+api-gateway Spring Cloud Gateway 8080 Single entry point: routing, load
+balancing, CORS, custom filter
+Zipkin Docker image 9411 Collects and displays distributed
+openzipkin/zipkin traces
+3.2 Communication flows
+Two kinds of traffic cross the system (Figure 5):
+North–south: a client such as Postman calls http://localhost:8080/api/... . The
+gateway removes the /api prefix and forwards the request to a service found in
+Eureka.
+East–west: location-service calls client-service and vehicule-service directly, also by
+Eureka name ( http://client-service ). client-service calls location-service once,
+before deleting a customer.
+Page 10 of 26
+
+--- PAGE 11 ---
+DriveEasy – Project Report (backend only)
+Figure 5 — Global architecture
+The gateway routes each /api/** path to a service found in Eureka; location-service
+calls the other two services by name, and every service reads its settings at startup and
+sends traces to Zipkin.
+Figure 6 follows one booking from start to finish. If blocking the dates fails (step 4),
+location-service deletes the booking it has just saved, so the two services never disagree.
+Page 11 of 26
+
+--- PAGE 12 ---
+DriveEasy – Project Report (backend only)
+Figure 6 — Booking request flow across services
+Solid arrows are requests and dashed arrows are answers; the booking is kept only when
+step 4 succeeds.
+3.3 Startup order
+1. service-registry — the others need it to register.
+2. config-server — every service downloads its settings from it at startup.
+3. vehicule-service, client-service, location-service — in any order.
+4. api-gateway — last, so the services are already in Eureka.
+Zipkin can start at any time with docker compose up -d .
+4. Backend implementation
+The backend is one Maven multi-module project ( driveeasy-backend ) with six Spring
+Boot applications, built together by a parent pom.xml (Java 21, Spring Boot 3.5.16, Spring
+Cloud 2025.0.3).
+Page 12 of 26
+
+--- PAGE 13 ---
+DriveEasy – Project Report (backend only)
+4.1 Service registry (Eureka)
+The registry is a whole Spring Boot application made of one annotated class;
+@EnableEurekaServer turns it into a directory server with a web dashboard.
+@SpringBootApplication
+@EnableEurekaServer // this application IS the service directory
+public class ServiceRegistryApplication {
+public static void main(String[] args) {
+SpringApplication.run(ServiceRegistryApplication.class, args);
+}
+}
+server:
+port: 8761
+eureka:
+client:
+register-with-eureka: false # do not register in yourself
+fetch-registry: false # you are the registry, nothing to download
+Every other component registers with @EnableDiscoveryClient and the address
+http://localhost:8761/eureka/ , then sends a heartbeat every 30 seconds.
+Figure 7 — Eureka dashboard (http://localhost:8761): the gateway and the three business
+services are registered and UP on the host Mrabet .
+Page 13 of 26
+
+--- PAGE 14 ---
+DriveEasy – Project Report (backend only)
+4.2 Config Server
+The Config Server serves one YAML file per service, matched by the service's name. It has
+two profiles: native reads the local config-repo/ folder (development), git clones a
+dedicated GitHub repository.
+spring:
+profiles:
+active: ${CONFIG_PROFILE:native} # native unless told otherwise
+---
+spring.config.activate.on-profile: native
+spring.cloud.config.server.native.search-locations: file:./config-repo
+---
+spring.config.activate.on-profile: git
+spring.cloud.config.server.git.uri: ${CONFIG_GIT_URI} # separate GitHub
+repo
+Each service only knows its name and where the Config Server is:
+spring:
+application:
+name: location-service # selects location-
+service.yml
+config:
+import: configserver:http://localhost:8888
+Externalised properties: port, Eureka address, Zipkin endpoint and sampling, Actuator
+endpoints ( health , info ), and the business rules. There is no datasource, since
+databases are forbidden.
+driveeasy:
+location:
+remise-fidele: 0.05 # FIDELE discount 5 %
+remise-vip: 0.10 # VIP discount 10 %
+coefficient-penalite: 1.5 # late penalty = 1.5 x daily price
+seuil-fidele: 5 # completed rentals to become FIDELE
+seuil-vip: 15 # ... and VIP
+coefficients-categorie: { ECONOMIQUE: 1.0, COMPACTE: 1.0, BERLINE: 1.1,
+SUV: 1.2, LUXE: 1.3, UTILITAIRE: 1.1 }
+A record annotated @ConfigurationProperties(prefix = "driveeasy.location")
+receives these values, so a rule changes without touching Java code.
+Page 14 of 26
+
+--- PAGE 15 ---
+DriveEasy – Project Report (backend only)
+Figure 8 — Configuration served by the Config Server to location-service
+(http://localhost:8888/location-service-default.yml): port, Eureka, Zipkin and the business
+rules.
+4.3 Business microservices
+All three services share the same layered structure (Figure 9). A request enters the
+controller, which maps URLs to methods; the service applies the business rules; the
+repository stores data in memory. DTOs ( dto/ ) are the objects received and returned by
+the API and are kept separate from the entities ( entity/ ), as the brief requires.
+Figure 9 — Layered structure of a microservice
+In-memory repository. Data lives in a thread-safe map; an atomic counter assigns ids.
+Page 15 of 26
+
+--- PAGE 16 ---
+DriveEasy – Project Report (backend only)
+@Repository
+public class VehiculeRepository {
+private final Map<Long, Vehicule> store = new ConcurrentHashMap<>(); //
+id -> vehicle
+private final AtomicLong sequence = new AtomicLong(); //
+1, 2, 3...
+public Vehicule save(Vehicule v) {
+if (v.getId() == null) v.setId(sequence.incrementAndGet()); //
+new vehicle: next id
+store.put(v.getId(), v);
+return v;
+}
+}
+Validation on the DTO. Bean Validation annotations reject bad input with a 400 before any
+business code runs.
+public record VehiculeRequest(
+@NotBlank(message = "L'immatriculation est obligatoire") String
+immatriculation,
+@NotNull @Positive(message = "Le prix journalier doit être
+strictement positif")
+BigDecimal prixJournalier,
+...) {}
+Business rule in the service. A duplicate plate throws a ConflictException , which
+becomes a 409.
+private void verifierImmatriculationUnique(String immat, Long idCourant) {
+repository.findByImmatriculation(immat)
+.filter(existant -> !existant.getId().equals(idCourant)) //
+ignore itself on update
+.ifPresent(existant -> {
+throw new ConflictException("L'immatriculation " + immat + "
+existe déjà");
+});
+}
+Errors. A @RestControllerAdvice turns each exception type into an HTTP code and one
+JSON format ( timestamp , status , error , message , path , details ).
+Table 5 — HTTP status codes used
+Page 16 of 26
+
+--- PAGE 17 ---
+DriveEasy – Project Report (backend only)
+Code When
+200 OK Successful read or update
+201 Created Vehicle, customer or rental created (with a
+Location header)
+204 No Content Successful deletion
+400 Bad Request Invalid data or broken business rule (future year,
+ineligible customer, return mileage lower than
+departure)
+404 Not Found Unknown id
+409 Conflict Duplicate plate, CIN, email or licence; vehicle
+rented, in maintenance or already booked; wrong
+rental status
+500 Internal Server Error Unexpected error
+503 Service Unavailable A service called by another one is down
+4.3.1 vehicule-service (8081)
+Manages the fleet. Besides the CRUD operations, it stores the booked periods
+( Creneau ) of each vehicle, which is what answers "is this car free from the 1st to the
+4th?".
+private String motifIndisponibilite(Vehicule v, LocalDate debut, LocalDate
+fin) {
+if (v.getStatut() == StatutVehicule.MAINTENANCE) return "Le véhicule est
+en maintenance";
+if (v.getStatut() == StatutVehicule.LOUE) return "Le véhicule est
+actuellement loué";
+boolean chevauche = v.getCreneaux().stream().anyMatch(c ->
+c.chevauche(debut, fin));
+return chevauche ? "Le véhicule est déjà réservé sur cette période" :
+null; // null = free
+}
+Rules: unique plate (409); daily price strictly positive and year between 1990 and the
+current year (400); a vehicle in MAINTENANCE or LOUE cannot be booked (409); a
+rented or booked vehicle cannot be deleted (409); the LOUE status is set only by location-
+service.
+Page 17 of 26
+
+--- PAGE 18 ---
+DriveEasy – Project Report (backend only)
+4.3.2 client-service (8082)
+Manages customers. CIN (8 digits), email and licence number are unique (409). The
+eligibility endpoint returns the reasons as well as the answer:
+int age = Period.between(c.getDateNaissance(), today).getYears();
+boolean ageOk = age >= properties.ageMinimum();
+// 21, from config
+boolean permisValide =
+!c.getDateExpirationPermis().isBefore(validiteRequise); // valid until the
+rental ends
+Deleting a customer first asks location-service whether the customer has an active rental
+(RESERVEE or EN_COURS); if so, the answer is 409.
+4.3.3 location-service (8083)
+Manages the rental life cycle (RESERVEE → EN_COURS → TERMINEE, or RESERVEE →
+ANNULEE) and orchestrates the two other services. Pricing is isolated in
+TarificationService :
+\text{price} = \text{days} \times \text{daily price} \times \text{category
+coefficient} - \text{loyalty discount}
+\text{penalty} = 1.5 \times \text{applied daily price} \times \text{days
+late}
+Example: a VIP customer rents an SUV at 210 DT/day for 3 days: 3 × (210 × 1.2) = 756 DT,
+minus 10 % (75.60) = 680.40 DT.
+Creating a booking calls both services and compensates on failure:
+Page 18 of 26
+
+--- PAGE 19 ---
+DriveEasy – Project Report (backend only)
+EligibiliteInfo eligibilite = clientService.getEligibilite(clientId,
+dateFin); // 1. client-service
+if (!eligibilite.eligible()) throw new BusinessRuleException("Client non
+éligible : ...");
+VehiculeInfo vehicule = vehiculeService.getVehicule(vehiculeId);
+// 2. price and category
+Tarif t = tarification.calculer(...);
+repository.save(location);
+// 3. save locally
+try {
+vehiculeService.reserver(vehiculeId, new CreneauRequest(...));
+// 4. block the dates
+} catch (RuntimeException e) {
+repository.deleteById(location.getId()); // compensation: undo step 3
+throw e; // 409 or 503 reaches the
+caller
+}
+For departure, return and cancellation the remote call is made first: if it fails, the rental
+keeps its previous status, so both sides stay consistent. On return, the service counts the
+customer's completed rentals and upgrades them to FIDELE (5) or VIP (15); this step
+never blocks the return.
+Table 6 — REST API of each microservice (through the gateway, prefix /api )
+Method URI Description
+GET /vehicules? List with filters
+categorie=&carburant=&statut=&prixMax=
+GET / POST / /vehicules[/{id}] Read, create, update,
+PUT / DELETE delete
+PATCH /vehicules/{id}/statut Change status (used
+by location-service)
+GET /vehicules/disponibles?dateDebut=&dateFin= Vehicles free for a
+period
+GET /clients?q=&nom=&cin=&email= Search
+GET / POST / /clients[/{id}] Read, create, update,
+PUT / DELETE delete
+GET /clients/{id}/eligibilite Age and licence
+check
+Page 19 of 26
+
+--- PAGE 20 ---
+DriveEasy – Project Report (backend only)
+Method URI Description
+PATCH /clients/{id}/categorie Loyalty category
+update
+GET /locations? Paginated list
+statut=&clientId=&vehiculeId=&dateDebut=&dat
+eFin=&page=&size=
+GET /locations/{id} Detail with customer
+and vehicle
+POST /locations and /locations/simulation Book, or simulate the
+price
+PATCH /locations/{id}/depart , /retour , Life-cycle
+/annulation transitions
+GET /locations/statistiques Revenue, occupancy,
+top vehicles
+Figure 10 — Postman: creating a vehicle returns 201, the same plate again returns 409
+Conflict, and a negative daily price returns 400 Bad Request.
+4.4 Communication between services
+Calls between services use declarative HTTP clients: a Java interface annotated with
+@HttpExchange describes the remote API, and Spring generates the implementation.
+Page 20 of 26
+
+--- PAGE 21 ---
+DriveEasy – Project Report (backend only)
+@HttpExchange("/vehicules")
+public interface VehiculeServiceClient {
+@GetExchange("/{id}")
+VehiculeInfo getVehicule(@PathVariable Long id);
+@PostExchange("/{id}/reservations")
+void reserver(@PathVariable Long id, @RequestBody CreneauRequest
+request);
+}
+WebClientConfig builds these clients. The base URL is an Eureka name
+( http://vehicule-service ) resolved by the load-balancing filter, and the WebClient
+provided by Spring Boot propagates the Zipkin trace id. Remote errors are translated: 404
+stays 404, 409 stays 409, another 4xx becomes 400, and an unreachable service becomes
+503.
+4.5 API Gateway
+The gateway is the only entry point for clients. Its routes use lb:// so that requests are
+load-balanced across the instances registered in Eureka.
+Table 7 — Gateway routes
+Exposed path Target Filter
+/api/vehicules/** lb://VEHICULE-SERVICE StripPrefix=1
+/api/clients/** lb://CLIENT-SERVICE StripPrefix=1
+/api/locations/** lb://LOCATION-SERVICE StripPrefix=1
+StripPrefix=1 removes /api , so /api/vehicules/3 reaches vehicule-service as
+/vehicules/3 . CORS is configured for the origin http://localhost:4200 , ready for a
+future web client. A custom GlobalFilter adds the header X-DriveEasy-Gateway to
+every forwarded request.
+4.6 Distributed tracing (Zipkin)
+Zipkin runs in Docker ( docker compose up -d , image openzipkin/zipkin , port 9411).
+The gateway and the three services include micrometer-tracing-bridge-brave and
+zipkin-reporter-brave , with management.tracing.sampling.probability: 1.0 so
+that every request is traced in development.
+Page 21 of 26
+
+--- PAGE 22 ---
+DriveEasy – Project Report (backend only)
+Figure 11 — Zipkin trace of a booking ( POST /api/locations , status 201): 4 services, 9
+spans, 20.2 ms.
+Response-time analysis. The booking takes 20.2 ms end to end, and 12.1 ms of it is
+location-service waiting for its three calls, which run one after the other.
+Span Duration Time inside the called service
+api-gateway — whole request 20.2 ms —
+location-service — POST /locations 17.0 ms —
+1. call to client-service (eligibility) 3.8 ms 1.3 ms
+2. call to vehicule-service (read vehicle) 3.3 ms 0.9 ms
+3. call to vehicule-service (block the dates) 5.0 ms 2.3 ms
+The gateway adds about 3 ms (routing and the Eureka lookup).
+Each called service does its work in 1 to 2 ms; the rest of each call (about 2 to 3 ms) is
+the HTTP round trip and load balancing.
+location-service's own work (pricing, saving the booking) takes about 5 ms.
+The first two calls do not depend on each other and could run in parallel, saving about
+3 ms.
+The first booking after startup was slower (33.9 ms in another trace) because the
+services were still warming up.
+Page 22 of 26
+
+--- PAGE 23 ---
+DriveEasy – Project Report (backend only)
+5. Testing
+A Postman collection of 49 requests and 108 assertions passes in full through the
+gateway, and 5 unit tests cover the pricing rules.
+5.1 Postman collection
+The collection postman/DriveEasy.postman_collection.json runs in order and creates
+its own customer and vehicle with random values, so it can be run again without restarting
+the services.
+Folder What it checks
+0. Infrastructure 4 services registered in Eureka; configuration
+served; gateway healthy; CORS preflight
+1. Vehicles Filters; creation (201); duplicate plate (409);
+negative price and future year (400); unknown id
+(404); update
+2. Customers Creation; duplicate CIN (409); invalid email (400);
+search; eligibility (valid, 19 years old, expired
+licence)
+3. Rental life cycle Simulation (VIP discount, SUV coefficient);
+ineligible customer (400); vehicle in maintenance
+(409); booking; overlapping dates (409); departure;
+return 2 days late (penalty 300 DT, total 600 DT);
+cancellation frees the dates
+4. Consultation Pagination, status filter, detail with customer and
+vehicle, statistics
+5. Clean-up Category change, then deletion of the test
+customer and vehicle
+Run from the Postman app (Run collection) or from a terminal:
+postman collection run postman/DriveEasy.postman_collection.json
+Page 23 of 26
+
+--- PAGE 24 ---
+DriveEasy – Project Report (backend only)
+Figure 12 — Full run of the collection: 49 requests and 108 assertions, 0 failed.
+5.2 Unit tests
+TarificationServiceTest (JUnit 5, mvn test ) checks the pricing rules without starting
+any server: the standard price, the category coefficient with the VIP discount (4 × 100 ×
+1.2 − 10 % = 432 DT), the FIDELE discount, the late penalty, and the FIDELE / VIP
+thresholds.
+5.3 Failure scenario
+Stopping client-service and then booking a rental returns 503 "client-service est
+indisponible" ; nothing is saved, and the rest of the system keeps working.
+6. Conclusion and perspectives
+DriveEasy meets the brief: three business microservices behind a gateway, with service
+discovery, centralised configuration and distributed tracing, and every business rule
+implemented and tested.
+6.1 Results
+Six Spring Boot applications that start independently and find each other through
+Eureka.
+Every rule of the brief implemented: unique identifiers, eligibility, automatic pricing,
+late penalties, automatic loyalty upgrades, statistics.
+Page 24 of 26
+
+--- PAGE 25 ---
+DriveEasy – Project Report (backend only)
+Consistent behaviour when a service fails: compensation on booking, and a clear 503
+instead of a crash.
+108 automated Postman checks and 5 unit tests, all passing.
+6.2 Limitations
+Data is lost on restart, because the brief forbids a database.
+No authentication: anyone who can reach the gateway can call every endpoint.
+No resilience patterns: no retry, timeout or circuit breaker on calls between services.
+Synchronous calls only: a booking waits for three calls in a row.
+No user interface: the API is used through Postman.
+The services are not containerised: only Zipkin runs in Docker.
+6.3 Possible improvements
+A web interface for agency staff, calling only the gateway.
+A database per service (for example PostgreSQL with Spring Data JPA).
+Spring Security with JWT tokens, checked at the gateway.
+Resilience4j for retries, timeouts and circuit breakers.
+Asynchronous events (Kafka or RabbitMQ) for the loyalty upgrade, which does not
+need an immediate answer.
+A Docker image per service and a single docker compose up for the whole system.
+7. Appendices
+7.1 GitHub repositories
+Backend: github.com/Mohamedazizmrabet/driveEasy-Backend
+Configuration files: the config-repo/ folder of the backend repository
+7.2 Webography
+Spring Boot reference documentation
+Spring Cloud Netflix (Eureka)
+Spring Cloud Config
+Spring Cloud Gateway
+HTTP Interface clients ( @HttpExchange )
+Micrometer Tracing
+Zipkin
+Page 25 of 26
+
+--- PAGE 26 ---
+DriveEasy – Project Report (backend only)
+Postman CLI
+Page 26 of 26
